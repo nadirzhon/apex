@@ -83,9 +83,8 @@ pip install apex-bounty
 pip install "apex-bounty[mcp]"
 ```
 
-The CLI does not ask for an `authorized` field or a separate confirmation flag.
-It shows a legal-use disclaimer; keep only permitted targets in `in_scope` and
-list exclusions in `out_of_scope`.
+The CLI shows a legal-use disclaimer; put permitted targets in `in_scope` and
+optional exclusions in `out_of_scope`. No separate authorization field or flag is needed.
 
 This installs the `apex` and `apex-auto` commands. The core has **zero dependencies**
 (pure stdlib); `[mcp]` and `[browser]` extras are optional.
