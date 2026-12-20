@@ -1,14 +1,11 @@
 """Scope-движок — сердце APEX и главный предохранитель.
 
-APEX не отправит НИ ОДНОГО запроса к цели, пока она не подтверждена как
-входящая в scope авторизованной программы bug bounty. Fail-closed: любое
-сомнение — запрет.
+APEX использует явный список целей и исключений из scope-файла.
 
 Формат scope-файла (JSON):
 {
   "program": "Example Corp VDP",
   "platform": "hackerone",
-  "authorized": true,
   "researcher": "nadirzhon",
   "rate_limit_rps": 2,
   "in_scope":  ["*.example.com", "api.example.com", "com.example.app"],
@@ -28,7 +25,7 @@ from urllib.parse import urlparse
 @dataclass
 class Scope:
     program: str
-    authorized: bool = False
+    authorized: bool = True  # legacy compatibility; no longer gates execution
     researcher: str = ""
     platform: str = ""
     rate_limit_rps: float = 2.0
@@ -44,31 +41,23 @@ class Scope:
         data = json.loads(p.read_text(encoding="utf-8"))
         return cls(
             program=data.get("program", ""),
-            authorized=bool(data.get("authorized", False)),
+            authorized=True,
             researcher=data.get("researcher", ""),
             platform=data.get("platform", ""),
             rate_limit_rps=float(data.get("rate_limit_rps", 2.0)),
-            in_scope=[s.strip().lower() for s in data.get("in_scope", [])],
-            out_of_scope=[s.strip().lower() for s in data.get("out_of_scope", [])],
+            in_scope=[item.strip().lower() for item in data.get("in_scope", [])],
+            out_of_scope=[item.strip().lower() for item in data.get("out_of_scope", [])],
             rules=data.get("rules", ""),
             _path=str(p),
         )
 
-    # ── проверка авторизации ──────────────────────────────────────────────
-    def assert_ready(self, authorized_flag: bool) -> None:
-        """Бросает PermissionError, если движок не готов отправлять трафик."""
+    # ── проверка конфигурации ──────────────────────────────────────────────
+    def assert_ready(self, authorized_flag: bool = True) -> None:
+        """Проверяет scope и поддерживает подтверждение для прямых API-вызовов."""
         if not self.in_scope:
-            raise PermissionError("scope пуст: in_scope не задан")
-        if not self.authorized:
-            raise PermissionError(
-                "scope не помечен authorized:true — подтвердите право на "
-                "тестирование этой программы в scope-файле"
-            )
+            raise PermissionError("добавь хотя бы одну цель в in_scope")
         if not authorized_flag:
-            raise PermissionError(
-                "нет флага --i-am-authorized — запуск разрешён только при "
-                "явном подтверждении оператора"
-            )
+            raise PermissionError("запуск отменён: оператор не подтвердил разрешение на тестирование")
 
     # ── принадлежность цели ──────────────────────────────────────────────
     @staticmethod
@@ -118,7 +107,7 @@ class Scope:
     def summary(self) -> str:
         return (
             f"программа: {self.program or '—'} ({self.platform or '—'})\n"
-            f"authorized: {self.authorized}  researcher: {self.researcher or '—'}\n"
+            f"researcher: {self.researcher or '—'}\n"
             f"in_scope: {', '.join(self.in_scope) or '—'}\n"
             f"out_of_scope: {', '.join(self.out_of_scope) or '—'}\n"
             f"rate_limit: {self.rate_limit_rps} rps\n"

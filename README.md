@@ -6,17 +6,17 @@
 
 **Authorized security automation for modern web and AI systems.**
 
-APEX is a scope-first security automation platform that combines reconnaissance, web checks, secrets analysis, mobile analysis, LLM red-team testing, evidence collection and reporting behind explicit authorization gates.
+APEX is a scope-first security automation platform that combines reconnaissance, web checks, secrets analysis, mobile analysis, LLM red-team testing, evidence collection and reporting.
 
 > **Authorized use only.** APEX is designed for bug-bounty programs, VDPs and engagements where the operator has explicit permission to test the target.
 
 ## Why it matters
 
-Security automation becomes dangerous when scope and authorization are treated as an afterthought. APEX makes them part of the execution model:
+APEX keeps target boundaries in a simple scope file:
 
 - explicit scope definition
 - fail-closed target validation
-- authorization confirmation before active testing
+- a clear legal-use disclaimer before active testing
 - per-host rate limiting
 - reproducible findings and evidence
 - Markdown/HTML reporting
@@ -55,7 +55,7 @@ The result is not just a collection of scanners, but an orchestration layer arou
 
 | Area | Capability |
 |---|---|
-| Scope | JSON programs, in/out-of-scope rules, authorization gates |
+| Scope | JSON programs with in-scope and excluded targets |
 | Recon | DNS/HTTP discovery and asset inventory |
 | Web | Security headers, TLS, exposed-file checks, CORS misconfiguration |
 | Takeover | Subdomain takeover: dangling-service fingerprint confirmed by CNAME to the service domain (recon) |
@@ -83,6 +83,9 @@ pip install apex-bounty
 pip install "apex-bounty[mcp]"
 ```
 
+The CLI shows a legal-use disclaimer; put permitted targets in `in_scope` and
+optional exclusions in `out_of_scope`. No separate authorization field or flag is needed.
+
 This installs the `apex` and `apex-auto` commands. The core has **zero dependencies**
 (pure stdlib); `[mcp]` and `[browser]` extras are optional.
 
@@ -102,8 +105,7 @@ Create an explicit scope:
 ```json
 {
   "program": "Example Corp",
-  "authorized": true,
-  "rate_limit_rps": 2,
+    "rate_limit_rps": 2,
   "in_scope": ["*.example.com", "api.example.com"],
   "out_of_scope": ["staging.example.com"]
 }
@@ -113,18 +115,18 @@ Run a baseline workflow:
 
 ```bash
 apex --scope program.json scope
-apex --scope program.json --i-am-authorized orchestrate --profile baseline --json
+apex --scope program.json orchestrate --profile baseline --json
 apex --scope program.json report
 ```
 
-Without authorization or when a target is outside scope, active execution fails closed.
+When a target is outside scope, active execution stops.
 
 > New here? Follow the reproducible, offline [demo walkthrough](docs/DEMO.md) — it
 > needs no network access or credentials.
 
 ## MCP interface
 
-APEX exposes controlled operations through MCP so an AI assistant can work with the same authorization boundary:
+APEX exposes operations through MCP so an AI assistant can use the same scope file:
 
 ```bash
 APEX_SCOPE=program.json APEX_AUTHORIZED=1 python -m apex.mcp_server

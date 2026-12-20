@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+- Remove the `authorized` JSON field and the `--i-am-authorized` CLI prompt; show a legal-use disclaimer and keep scope matching.
+
+### Tests
+- Add regression coverage for scope files without an authorization field.
+
+
 All notable changes to APEX are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).

@@ -1,7 +1,6 @@
 {
   "program": "Example Corp — Public Bug Bounty",
   "platform": "hackerone",
-  "authorized": true,
   "researcher": "nadirzhon",
   "rate_limit_rps": 2,
   "in_scope": [
