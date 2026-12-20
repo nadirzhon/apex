@@ -21,7 +21,19 @@ PROFILES: dict[str, tuple[str, ...]] = {
     "passive": ("recon", "secrets", "quality"),
     "fast-baseline": ("go-recon", "web", "secrets", "quality"),
     "offline-review": ("quality",),
+    # Глубже baseline: + активные webvuln (SQLi/XSS payload'ы) и nuclei (консервативные
+    # флаги, см. arsenal.NUCLEI_SAFE_FLAGS). Требует явных --target и --allow-active.
+    # sqlmap сюда НЕ входит — только ручной `apex arsenal --tool sqlmap`.
+    "deep": ("recon", "web", "webvuln", "nuclei", "quality"),
 }
+
+
+DEEP_NUCLEI_TIMEOUT = 1800  # секунд на один target; при таймауте частичные находки сохраняются
+
+
+class AgentUnavailable(RuntimeError):
+    """Внешний инструмент агента не установлен. Шаг честно помечается
+    ``unavailable`` (не ``completed``), остальные агенты продолжают работу."""
 
 
 @dataclass
@@ -31,6 +43,8 @@ class AgentContext:
     http: SafeHTTP
     authorized: bool
     targets: list[str] | None = None
+    # Отдельное явное согласие на активные агенты (шлют тестовые payload'ы).
+    allow_active: bool = False
 
 
 AgentRunner = Callable[[AgentContext], list[Finding]]
@@ -43,6 +57,8 @@ class AgentSpec:
     runner: AgentRunner
     depends_on: tuple[str, ...] = ()
     network_access: bool = False
+    # Активный агент: шлёт тестовые payload'ы. Требует allow_active и явных targets.
+    active: bool = False
 
 
 @dataclass
@@ -70,7 +86,7 @@ class RunSummary:
 
     @property
     def ok(self) -> bool:
-        return all(r.status in {"completed", "planned"} for r in self.results)
+        return all(r.status in {"completed", "planned", "unavailable"} for r in self.results)
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -143,8 +159,9 @@ class Orchestrator:
             summary.finished_at = time.time()
             return summary
 
-        if any(self._agents[name].network_access for name in plan):
+        if any(self._agents[name].network_access or self._agents[name].active for name in plan):
             context.scope.assert_ready(context.authorized)
+        self._check_active(context, plan)
         failed: set[str] = set()
         for name in plan:
             spec = self._agents[name]
@@ -171,6 +188,13 @@ class Orchestrator:
                     assets_added=len(context.store.assets) - assets_before,
                     findings_added=len(context.store.findings) - findings_before,
                 ))
+            except AgentUnavailable as exc:
+                summary.results.append(AgentResult(
+                    name=name,
+                    status="unavailable",
+                    duration_ms=round((time.monotonic() - started) * 1000),
+                    error=str(exc),
+                ))
             except Exception as exc:  # граница агента: один сбой не теряет весь журнал
                 failed.add(name)
                 summary.results.append(AgentResult(
@@ -185,6 +209,47 @@ class Orchestrator:
         context.store.record_run(summary.to_dict())
         context.store.save()
         return summary
+
+    def _check_active(self, context: AgentContext, plan: list[str]) -> None:
+        """Гейт активных агентов — до первого запроса любого агента плана."""
+        active = [name for name in plan if self._agents[name].active]
+        if not active:
+            return
+        names = ", ".join(active)
+        if not context.allow_active:
+            raise PermissionError(
+                f"активные агенты ({names}) шлют тестовые payload'ы — нужен явный флаг "
+                "--allow-active (только если правила программы разрешают активное тестирование)"
+            )
+        if not context.targets:
+            raise ValueError(
+                f"активные агенты ({names}) работают только по явным --target URL; "
+                "угаданные или найденные разведкой адреса payload'ами не тестируются"
+            )
+        for target in context.targets:
+            context.scope.guard(target)
+
+
+def _webvuln_agent(context: AgentContext) -> list[Finding]:
+    from .modules import webvuln
+
+    ok, reason = webvuln.available()
+    if not ok:
+        raise AgentUnavailable(reason)
+    return webvuln.run(context.scope, context.store, context.http, context.authorized,
+                       list(context.targets or []))
+
+
+def _nuclei_agent(context: AgentContext) -> list[Finding]:
+    from .modules import arsenal
+
+    if not arsenal.have("nuclei"):
+        raise AgentUnavailable("nuclei не установлен (brew install nuclei) — шаг пропущен")
+    # -as: шаблоны по обнаруженным технологиям. Полный набор при консервативном
+    # rate-limit не укладывается в разумное время; полный — через `apex arsenal`.
+    return arsenal.run_nuclei(context.scope, context.store, context.authorized,
+                              list(context.targets or []),
+                              timeout=DEEP_NUCLEI_TIMEOUT, automatic_scan=True)
 
 
 def builtin_orchestrator() -> Orchestrator:
@@ -216,6 +281,20 @@ def builtin_orchestrator() -> Orchestrator:
         description="Поиск и маскирование секретов в HTML/JavaScript",
         runner=lambda c: secrets.run(c.scope, c.store, c.http, c.authorized, c.targets),
         network_access=True,
+    ))
+    orchestrator.register(AgentSpec(
+        name="webvuln",
+        description="Активные SQLi/XSS-пробы (web-vuln-scanner) под scope-гейтом и rate-limit",
+        runner=_webvuln_agent,
+        network_access=True,
+        active=True,
+    ))
+    orchestrator.register(AgentSpec(
+        name="nuclei",
+        description="arsenal: nuclei в консервативном режиме (без dos/fuzz/intrusive/brute, без OAST)",
+        runner=_nuclei_agent,
+        network_access=True,
+        active=True,
     ))
     orchestrator.register(AgentSpec(
         name="quality",

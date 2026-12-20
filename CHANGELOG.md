@@ -6,20 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- **Scope file: `"authorized": "false"` no longer grants authorization.** The field was
-  read with `bool(...)`, so any non-empty string (including `"false"`) became `True` and
-  `assert_ready` passed. Only a JSON boolean is accepted now; strings, numbers, `null`,
-  arrays and objects raise `ValueError` naming the value received and the expected
-  `true`/`false`. A missing field still defaults to `false`.
-- **Scope file: `in_scope` / `out_of_scope` given as a string no longer silently loses
-  domains.** A string was iterated character by character (`"blog.a.example"` became
-  `['b', 'l', 'o', ...]`), so the excluded host stayed in scope. Both fields must now be
-  JSON arrays of strings; anything else raises `ValueError` naming the field and the
-  value found. A non-object top-level JSON value is rejected the same way.
-- Correctly typed scope files parse exactly as before.
-
 ### Added
+- **`orchestrate --profile deep`** = `recon → web → webvuln → nuclei → quality`. The new
+  `webvuln` and `nuclei` agents are marked *active*: the orchestrator refuses them unless the
+  new `--allow-active` flag is given and explicit `--target` URLs are passed, and every target is
+  checked against scope — all before the first request of any agent in the plan. A missing
+  external tool is reported with the new status `unavailable` (the run continues; it is not
+  shown as `completed`). sqlmap is intentionally not in any profile — only manual
+  `apex arsenal --tool sqlmap`. `--profile` choices now come from `PROFILES`;
+  `--list-agents` shows mode `active`.
+  In `deep`, nuclei runs with `-as` (templates picked by detected technology) and a 1800 s
+  ceiling per target; the full template set stays available via `apex arsenal --tool nuclei`.
+- **`apex quickscan <url>`** — for the operator's own infrastructure only (local dev server,
+  own VPS/site). Prints a warning and requires ownership confirmation (type the host name, or
+  `--yes-i-own-this`; non-interactive stdin without the flag is refused with exit code 3 and
+  nothing is written). Then writes `./quickscan-<host>.json` (single host, no wildcard,
+  `authorized: true`, `platform: "self"`, `rate_limit_rps: 3`, OS user as researcher,
+  non-destructive rules; no overwrite without `--force`, never through a symlink), runs
+  `orchestrate --profile deep` and `report` into `.apex/quickscan-<host>/`, and prints a
+  per-severity summary. The manual bug bounty flow (`--scope file.json ...`) is unchanged.
 - **`apex init [path]`** — writes a commented scope-file template (default: the
   `--scope` value, i.e. `./program.json`) and prints what to fill in and where to find
   it on the program's HackerOne/Bugcrowd Scope page. Purely local, no network. The
@@ -29,6 +34,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are not followed) — the command exits with code 2 and asks for another path.
 
 ### Changed
+- **nuclei (`apex arsenal --tool nuclei` and `deep`) runs in a conservative mode:** templates
+  tagged `dos, fuzz, fuzzing, intrusive, bruteforce, brute-force, default-login` are excluded,
+  interactsh/OAST is off (`-ni`), concurrency `-c 5 -bs 1`, `-timeout 10 -retries 1 -mhe 10`.
+- **webvuln requests now go through the APEX scope gate and rate limit.** web-vuln-scanner uses
+  its own `requests.Session`; its `send` is wrapped so every request and every redirect hop is
+  scope-checked (out-of-scope `Location` is never followed) and throttled by the shared
+  `SafeHTTP` limiter. Applies to `apex webvuln` too (stricter, never looser).
 - **Human-readable scope-file errors** (`Scope.load`, so CLI, autopilot and MCP alike):
   - missing file → absolute path searched, current directory, `pwd` hint and the
     `apex init` command instead of a bare `[Errno 2]`;
@@ -46,8 +58,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CLI module docstring examples now put `--scope` before the subcommand (the old
   `apex run --scope …` form was rejected by argparse).
 
-The authorization gate (`assert_ready`, `--i-am-authorized`, `"authorized": true`) and
-target scope matching are unchanged; values in a valid scope file are parsed exactly
+### Fixed
+- **nuclei rate limit could exceed the scope.** It was `int(rate_limit_rps) or 2`, so
+  `rate_limit_rps: 0.5` became 2 req/s. Fractional limits now map to `-rl 1 -rld <ceil(1/rps)>s`.
+- **nuclei `high` findings were reported as `critical`.** The CVSS vector attached to `high`
+  scored 9.1 and `Finding` re-derives severity from the vector; the vector now scores 7.5, and
+  every nuclei severity level is preserved (covered by a test).
+- **nuclei timeout no longer discards results.** `TimeoutExpired` threw away all output
+  collected so far; findings parsed before the timeout are now stored and the step fails with
+  `NucleiTimeout` ("scan incomplete, N partial findings saved").
+- **Scope file: `"authorized": "false"` no longer grants authorization.** The field was
+  read with `bool(...)`, so any non-empty string (including `"false"`) became `True` and
+  `assert_ready` passed. Only a JSON boolean is accepted now; strings, numbers, `null`,
+  arrays and objects raise `ValueError` naming the value received and the expected
+  `true`/`false`. A missing field still defaults to `false`.
+- **Scope file: `in_scope` / `out_of_scope` given as a string no longer silently loses
+  domains.** A string was iterated character by character (`"blog.a.example"` became
+  `['b', 'l', 'o', ...]`), so the excluded host stayed in scope. Both fields must now be
+  JSON arrays of strings; anything else raises `ValueError` naming the field and the
+  value found. A non-object top-level JSON value is rejected the same way.
+- Correctly typed scope files parse exactly as before.
+
+The scope-file changes leave the authorization gate (`assert_ready`, `--i-am-authorized`,
+`"authorized": true`) and target scope matching unchanged; values in a valid scope file are parsed exactly
 as before.
 
 ## [1.3.0] — 2026-11-12

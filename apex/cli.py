@@ -5,17 +5,20 @@
   apex --scope program.json scope
   apex --scope program.json --i-am-authorized run
   apex --scope program.json report
+  apex quickscan http://localhost:8000          # ТОЛЬКО свои проекты, см. README
 """
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from . import __version__
 from . import giants as giants_mod
 from .http import SafeHTTP
 from .modules import arsenal, kali, llm, mobile, recon, secrets, web, webprobe, webvuln
+from .orchestrator import PROFILES
 from .report import write as write_report
 from .scope import Scope, write_template
 from .store import Store
@@ -24,6 +27,10 @@ BANNER = (
     "APEX — только для АВТОРИЗОВАННОГО тестирования в рамках объявленной "
     "программы bug bounty. Работа вне scope незаконна."
 )
+
+DEFAULT_STATE = ".apex/state.json"
+DEFAULT_OUT = ".apex"
+_SEVERITY_ORDER = ("critical", "high", "medium", "low", "info")
 
 
 def _load(args) -> tuple[Scope, Store, SafeHTTP]:
@@ -325,13 +332,13 @@ def cmd_run(args):
 
 def cmd_orchestrate(args):
     """Запуск выбранных узких агентов через общий планировщик."""
-    from .orchestrator import PROFILES, AgentContext, builtin_orchestrator
+    from .orchestrator import AgentContext, builtin_orchestrator
 
     orchestrator = builtin_orchestrator()
     if args.list_agents:
         for name, spec in orchestrator.agents.items():
             dependencies = ", ".join(spec.depends_on) or "—"
-            capability = "network" if spec.network_access else "offline"
+            capability = "active" if spec.active else "network" if spec.network_access else "offline"
             print(
                 f"{name:10} {spec.description}  "
                 f"[режим: {capability}; зависимости: {dependencies}]"
@@ -353,6 +360,7 @@ def cmd_orchestrate(args):
         http=http,
         authorized=args.i_am_authorized,
         targets=args.target or None,
+        allow_active=args.allow_active,
     )
     summary = orchestrator.run(
         context,
@@ -385,6 +393,53 @@ def cmd_orchestrate(args):
     return 0 if summary.ok else 1
 
 
+def cmd_quickscan(args):
+    """Своя инфраструктура: URL → scope на один хост → orchestrate deep → report."""
+    from . import quickscan as qs
+
+    url, host = qs.normalize_target(args.url)
+    if not 0 < args.rps <= qs.MAX_RPS:
+        raise ValueError(f"--rps должен быть в диапазоне (0, {qs.MAX_RPS:g}], получено {args.rps:g}")
+    scope_path = Path(args.scope_file) if args.scope_file else qs.default_scope_path(host)
+
+    # Ранний отказ ДО вопроса о владении: не спрашиваем, если всё равно не запишем.
+    qs.ensure_writable(scope_path, force=args.force)
+    print(qs.WARNING.format(url=url, host=host))
+    qs.confirm_ownership(host, assume_yes=args.yes_i_own_this)
+
+    qs.write_scope(scope_path, qs.self_scope(host, url, rps=args.rps), force=args.force)
+    print(f"[quickscan] scope записан: {scope_path.resolve()} (in_scope: {host}, "
+          f"{args.rps:g} rps, authorized: true)")
+
+    # Своё состояние/отчёт на хост, чтобы не смешивать с находками bug bounty-программ.
+    run_dir = f"{DEFAULT_OUT}/quickscan-{qs.safe_name(host)}"
+    state = args.state if args.state != DEFAULT_STATE else f"{run_dir}/state.json"
+    out = args.out if args.out != DEFAULT_OUT else run_dir
+    common = ["--scope", str(scope_path), "--state", state, "--out", out, "--i-am-authorized"]
+
+    print(f"[quickscan] orchestrate --profile deep → {url}")
+    orch = build_parser().parse_args(common + [
+        "orchestrate", "--profile", "deep", "--allow-active", "--continue-on-error", "--target", url,
+    ])
+    rc = orch.fn(orch)
+    rep_args = build_parser().parse_args(common + ["report"])
+    rep_args.fn(rep_args)
+
+    store = Store(state)
+    counts = store.by_severity()
+    print("\n[quickscan] сводка по серьёзности:")
+    for sev in (*_SEVERITY_ORDER, *sorted(set(counts) - set(_SEVERITY_ORDER))):
+        if counts.get(sev):
+            print(f"  {sev:>8}: {counts[sev]}")
+    if not counts:
+        print("  находок нет")
+    top = [f for f in store.findings if f.severity in ("critical", "high")]
+    for f in top[:10]:
+        print(f"  [{f.severity:>8}] {f.title}  → {f.target}")
+    print(f"[quickscan] отчёт: {Path(out) / 'report.md'} · {Path(out) / 'report.html'}")
+    return rc
+
+
 def cmd_core(args):
     """Управление бинарником гибридного Go-ядра."""
     from .modules.go_core import binary_path, build
@@ -405,8 +460,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="apex", description=BANNER)
     p.add_argument("--version", action="version", version=f"APEX {__version__}")
     p.add_argument("--scope", default="program.json", help="JSON-файл scope программы")
-    p.add_argument("--state", default=".apex/state.json", help="файл состояния движка")
-    p.add_argument("--out", default=".apex", help="каталог отчётов")
+    p.add_argument("--state", default=DEFAULT_STATE, help="файл состояния движка")
+    p.add_argument("--out", default=DEFAULT_OUT, help="каталог отчётов")
     p.add_argument("--i-am-authorized", action="store_true",
                    help="явное подтверждение права на тестирование этой программы")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -483,9 +538,11 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--agent", action="append",
                    help="агент (можно повторять)")
     o.add_argument(
-        "--profile", choices=["baseline", "passive", "fast-baseline", "offline-review"],
-                   help="готовый профиль (по умолчанию baseline)")
+        "--profile", choices=list(PROFILES),
+        help="готовый профиль (по умолчанию baseline; deep — активный, нужен --allow-active)")
     o.add_argument("--target", action="append", help="явный URL для поддерживающих это агентов")
+    o.add_argument("--allow-active", action="store_true",
+                   help="разрешить активные агенты (webvuln, nuclei) — только если правила это допускают")
     o.add_argument("--dry-run", action="store_true", help="показать план без сетевых запросов")
     o.add_argument("--continue-on-error", action="store_true",
                    help="продолжить независимые агенты после ошибки")
@@ -493,6 +550,17 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument("--list-agents", action="store_true", help="показать реестр агентов")
     o.add_argument("--list-profiles", action="store_true", help="показать профили запуска")
     o.set_defaults(fn=cmd_orchestrate)
+    q = sub.add_parser(
+        "quickscan",
+        help="ТОЛЬКО свои проекты: URL → scope на один хост → deep-скан → отчёт (не для bug bounty)",
+    )
+    q.add_argument("url", help="URL или хост своего проекта (http://localhost:8000, my-site.example)")
+    q.add_argument("--yes-i-own-this", action="store_true",
+                   help="подтвердить без вопроса: это мой собственный домен/сервер")
+    q.add_argument("--force", action="store_true", help="перезаписать существующий scope-файл")
+    q.add_argument("--scope-file", default=None, help="куда записать scope (по умолчанию ./quickscan-<host>.json)")
+    q.add_argument("--rps", type=float, default=3.0, help="лимит запросов в секунду (по умолчанию 3)")
+    q.set_defaults(fn=cmd_quickscan)
     core = sub.add_parser("core", help="статус и сборка конкурентного Go-ядра")
     core.add_argument("--build", action="store_true", help="собрать .apex/bin/apex-core")
     core.set_defaults(fn=cmd_core)

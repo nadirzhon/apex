@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import os
 import sys
+import time
+from collections.abc import Callable
 from pathlib import Path
 
 from ..models import Finding
@@ -78,6 +80,52 @@ def _import_scanner() -> tuple[type | None, str | None]:
         )
 
 
+def available() -> tuple[bool, str]:
+    """(True, "") если сканер загружается, иначе (False, причина). Без сети."""
+    cls, reason = _import_scanner()
+    return cls is not None, reason or ""
+
+
+def _make_throttle(http, rps: float) -> Callable[[], None]:
+    """Общий ограничитель SafeHTTP, если он есть (один лимит на весь прогон);
+    иначе — локальный с тем же интервалом, что у SafeHTTP."""
+    shared = getattr(http, "_throttle", None)
+    if callable(shared):
+        return shared
+    interval = 1.0 / max(float(rps), 0.1)
+    last = [0.0]
+
+    def throttle() -> None:
+        dt = time.monotonic() - last[0]
+        if dt < interval:
+            time.sleep(interval - dt)
+        last[0] = time.monotonic()
+
+    return throttle
+
+
+def _harden_session(scanner, scope: Scope, throttle: Callable[[], None]) -> None:
+    """Провести каждый HTTP-запрос сканера через scope-гейт и rate-limit APEX.
+
+    web-vuln-scanner ходит через собственный ``requests.Session`` мимо SafeHTTP.
+    ``Session.send`` вызывается и для исходного запроса, и для каждого хопа
+    редиректа, поэтому обёртка над ним закрывает оба пути: запрос вне scope
+    (включая Location на чужой хост) не уходит вовсе — PermissionError, которую
+    сканер глотает как обычную сетевую ошибку; in-scope запросы ждут слот лимита.
+    """
+    session = getattr(scanner, "session", None)
+    original = getattr(session, "send", None)
+    if original is None:
+        return
+
+    def guarded_send(request, **kwargs):
+        scope.guard(getattr(request, "url", "") or "")
+        throttle()
+        return original(request, **kwargs)
+
+    session.send = guarded_send
+
+
 def run(scope: Scope, store: Store, http, authorized: bool,
         targets: list[str] | None = None, *, crawl: bool = True) -> list[Finding]:
     """Активно протестировать цели на SQLi/XSS/exposed-files. targets обязателен
@@ -92,10 +140,12 @@ def run(scope: Scope, store: Store, http, authorized: bool,
         print(f"[webvuln] пропущено: {reason}")
         return []
     findings: list[Finding] = []
+    throttle = _make_throttle(http, scope.rate_limit_rps)
 
     for url in targets:
         scope.guard(url)  # fail-closed: активные payload'ы — только по in-scope
         sc = VulnScanner(url)
+        _harden_session(sc, scope, throttle)  # scope + rate-limit на каждый запрос/хоп
         sc.run(crawl=crawl)
         for f in sc.findings:
             vuln = f.get("vulnerability", "")
