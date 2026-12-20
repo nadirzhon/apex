@@ -3,10 +3,10 @@
 ## [Unreleased]
 
 ### Security
-- Reject malformed authorization, rate-limit and scope-list values when loading a scope file.
+- Remove the `authorized` JSON field and the `--i-am-authorized` CLI prompt; show a legal-use disclaimer and keep scope matching.
 
 ### Tests
-- Add regression coverage for invalid scope configuration types and values.
+- Keep regression coverage for rate limits and scope-list input validation.
 
 
 All notable changes to APEX are documented here.
