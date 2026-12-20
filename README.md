@@ -97,7 +97,19 @@ pip install -e '.[dev]'     # editable install + pytest/ruff
 
 ## Quick start
 
-Create an explicit scope:
+Generate a commented scope template (local only, never overwrites an existing file):
+
+```bash
+apex init                 # writes ./program.json; or: apex init my-program.json
+```
+
+Fill it in from the program's Scope page (HackerOne / Bugcrowd). The template starts
+with `"authorized": false`; set it to `true` only once you are actually allowed to test
+the program. `"authorized"` and `"in_scope"` are required — if they are missing, the file
+is not valid JSON or is not found, APEX names the problem (field, line/column, or the
+absolute path it looked for) instead of running.
+
+A filled-in scope looks like this:
 
 ```json
 {

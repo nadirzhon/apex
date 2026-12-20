@@ -49,14 +49,14 @@ def test_boolean_authorized_parses_as_before(tmp_path):
         scope.assert_ready(True)
 
 
-def test_missing_authorized_defaults_to_false(tmp_path):
+def test_missing_authorized_is_rejected_at_load(tmp_path):
+    # authorized — обязательное поле (REQUIRED_FIELDS): отсутствие больше не
+    # молча становится false, а отклоняется явной ошибкой при загрузке.
     data = {k: v for k, v in BASE.items() if k != "authorized"}
     path = tmp_path / "scope.json"
     path.write_text(json.dumps(data), encoding="utf-8")
-    scope = Scope.load(path)
-    assert scope.authorized is False
-    with pytest.raises(PermissionError):
-        scope.assert_ready(True)
+    with pytest.raises(ValueError, match="authorized"):
+        Scope.load(path)
 
 
 # ── in_scope / out_of_scope ────────────────────────────────────────────────
@@ -94,13 +94,23 @@ def test_valid_lists_parse_and_exclude_as_before(tmp_path):
         scope.guard("blog.a.example")
 
 
-def test_missing_pattern_fields_default_to_empty(tmp_path):
+def test_missing_in_scope_is_rejected_at_load(tmp_path):
+    # in_scope — тоже обязательное поле; out_of_scope необязательно и
+    # по-прежнему по умолчанию пуст.
     path = tmp_path / "scope.json"
     path.write_text(json.dumps({"program": "p", "authorized": True}), encoding="utf-8")
+    with pytest.raises(ValueError, match="in_scope"):
+        Scope.load(path)
+
+
+def test_missing_out_of_scope_defaults_to_empty(tmp_path):
+    path = tmp_path / "scope.json"
+    path.write_text(
+        json.dumps({"program": "p", "authorized": True, "in_scope": ["*.a.example"]}),
+        encoding="utf-8",
+    )
     scope = Scope.load(path)
-    assert scope.in_scope == [] and scope.out_of_scope == []
-    with pytest.raises(PermissionError, match="in_scope"):
-        scope.assert_ready(True)
+    assert scope.out_of_scope == []
 
 
 def test_top_level_must_be_object(tmp_path):

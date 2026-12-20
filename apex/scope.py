@@ -24,6 +24,179 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
 
+# Поля, без которых scope-файл не принимается. Значения не подставляются
+# молча: отсутствие поля — понятная ошибка с именем поля.
+REQUIRED_FIELDS = ("authorized", "in_scope")
+
+_FIELD_HINTS = {
+    "authorized": (
+        '"authorized": true — только если вам разрешено тестировать программу '
+        "(вы приняли её правила на платформе или есть письменное разрешение); "
+        'иначе "authorized": false'
+    ),
+    "in_scope": (
+        '"in_scope": ["*.example.com"] — домены/приложения из раздела Scope '
+        "страницы программы (HackerOne, Bugcrowd и т.п.)"
+    ),
+}
+
+
+class ScopeFileError(ValueError):
+    """Scope-файл нельзя использовать; сообщение рассчитано на человека."""
+
+
+class ScopeFileNotFoundError(ScopeFileError, FileNotFoundError):
+    """Scope-файл не найден по указанному пути."""
+
+
+def _not_found_message(path: Path) -> str:
+    return (
+        f"scope-файл не найден: {path.resolve()}\n"
+        f"  текущая директория: {Path.cwd()}\n"
+        "  • проверьте, что вы в нужной папке (pwd) и путь в --scope указан верно\n"
+        "    (по умолчанию apex ищет program.json в текущей директории);\n"
+        f"  • нет файла? создайте шаблон: apex init {path}"
+    )
+
+
+def _json_error_message(path: Path, text: str, err: json.JSONDecodeError) -> str:
+    where = path.resolve()
+    if not text.strip():
+        return (
+            f"scope-файл пуст: {where}\n"
+            "  заполните его или создайте шаблон заново: apex init <новый-путь>"
+        )
+    lines = text.splitlines()
+    excerpt = ""
+    if 1 <= err.lineno <= len(lines):
+        line = lines[err.lineno - 1].expandtabs(1)
+        col = max(err.colno - 1, 0)
+        if len(line) > 120:  # длинные строки показываем окном вокруг ошибки
+            start = max(col - 60, 0)
+            line, col = line[start:start + 120], col - start
+        excerpt = f"\n    {line}\n    {' ' * col}^"
+    return (
+        f"scope-файл не является корректным JSON: {where}\n"
+        f"  строка {err.lineno}, столбец {err.colno}: {err.msg}{excerpt}\n"
+        "  частые причины: запятая перед } или ], одинарные кавычки вместо двойных,\n"
+        "  комментарии // или /* */ (в JSON их нет), пропущенная запятая между полями"
+    )
+
+
+def _read_scope_json(path: Path) -> dict:
+    """Читает scope-файл и возвращает объект; любая проблема — ScopeFileError."""
+    if not path.exists():
+        raise ScopeFileNotFoundError(_not_found_message(path))
+    if path.is_dir():
+        raise ScopeFileError(
+            f"по пути scope-файла лежит папка, а не файл: {path.resolve()}\n"
+            "  укажите JSON-файл, например: --scope program.json"
+        )
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise ScopeFileError(
+            f"scope-файл не в кодировке UTF-8: {path.resolve()}\n"
+            "  пересохраните его как UTF-8 (обычный JSON-файл)"
+        ) from None
+    except OSError as e:
+        raise ScopeFileError(
+            f"не удалось прочитать scope-файл {path.resolve()}: {e.strerror or e}"
+        ) from None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ScopeFileError(_json_error_message(path, text, e)) from None
+    if not isinstance(data, dict):
+        kind = {list: "список [...]", str: "строка", bool: "true/false", type(None): "null"}.get(
+            type(data), "число"
+        )
+        raise ScopeFileError(
+            f"scope-файл должен содержать JSON-объект {{...}}, а в нём {kind}: "
+            f"{path.resolve()}\n  шаблон правильного формата: apex init <новый-путь>"
+        )
+    missing = [f for f in REQUIRED_FIELDS if data.get(f) is None]
+    if missing:
+        names = ", ".join(f'"{f}"' for f in missing)
+        noun = "обязательного поля" if len(missing) == 1 else "обязательных полей"
+        hints = "\n".join(f"  • {_FIELD_HINTS[f]}" for f in missing)
+        raise ScopeFileError(
+            f"в scope-файле {path.resolve()} нет {noun} {names}\n{hints}"
+        )
+    return data
+
+
+def scope_template() -> dict:
+    """Шаблон scope-файла для `apex init`.
+
+    Безопасен по умолчанию: authorized=false (трафик не пойдёт, пока оператор
+    сам не подтвердит право на тестирование), а плейсхолдеры используют
+    зарезервированный TLD .example (RFC 2606), который никогда не резолвится.
+    Ключи `_comment*` движок игнорирует.
+    """
+    return {
+        "_comment": (
+            "Шаблон scope-файла APEX. Заполните поля по странице программы bug bounty "
+            "(HackerOne: вкладка Scope и Policy; Bugcrowd: Scope/Targets и Program brief). "
+            "Ключи, начинающиеся с _comment, APEX игнорирует — их можно удалить."
+        ),
+        "_comment_program": "Название программы, как оно указано на платформе.",
+        "program": "REPLACE ME: название программы",
+        "_comment_platform": "hackerone, bugcrowd, intigriti, yeswehack или pentest (по договору).",
+        "platform": "hackerone",
+        "_comment_authorized": (
+            "Поставьте true ТОЛЬКО когда убедились, что вам разрешено тестировать эту программу "
+            "(вы приняли её правила на платформе или у вас есть письменное разрешение владельца). "
+            "Пока здесь false, APEX откажется отправлять трафик; для запуска также нужен "
+            "флаг --i-am-authorized."
+        ),
+        "authorized": False,
+        "_comment_researcher": "Ваш ник на платформе — попадёт в отчёт.",
+        "researcher": "",
+        "_comment_rate_limit_rps": (
+            "Максимум запросов в секунду на хост. Возьмите из правил программы; "
+            "если лимит не указан, оставьте 2 или меньше."
+        ),
+        "rate_limit_rps": 2,
+        "_comment_in_scope": (
+            "Вставьте сюда домены/приложения из раздела In Scope (Assets/Targets) страницы программы. "
+            "*.site.com покрывает и поддомены, и сам site.com. Значения ниже — плейсхолдеры, замените их."
+        ),
+        "in_scope": ["*.target.example", "api.target.example"],
+        "_comment_out_of_scope": (
+            "Скопируйте раздел Out of Scope программы. Out of scope всегда важнее in_scope."
+        ),
+        "out_of_scope": ["blog.target.example"],
+        "_comment_rules": "Кратко перепишите ограничения из Policy программы (DoS, соц.инженерия и т.п.).",
+        "rules": "No DoS. No social engineering. Non-destructive testing only.",
+    }
+
+
+def write_template(path: str | Path) -> Path:
+    """Создаёт шаблон scope-файла; существующий файл никогда не перезаписывается."""
+    p = Path(path)
+    content = json.dumps(scope_template(), ensure_ascii=False, indent=2) + "\n"
+    try:
+        # режим "x" — атомарное «создать, только если нет» (и не идёт по симлинкам)
+        with p.open("x", encoding="utf-8") as fh:
+            fh.write(content)
+    except FileExistsError:
+        raise ScopeFileError(
+            f"файл уже существует: {p.resolve()}\n"
+            "  apex init не перезаписывает файлы. Укажите другой путь\n"
+            "  (например: apex init my-program.json) или удалите/переименуйте старый файл вручную."
+        ) from None
+    except FileNotFoundError:
+        raise ScopeFileError(
+            f"папка для файла не существует: {p.resolve().parent}\n"
+            "  создайте её или укажите путь в существующей папке"
+        ) from None
+    except IsADirectoryError:
+        raise ScopeFileError(f"по этому пути папка, а не файл: {p.resolve()}") from None
+    except OSError as e:
+        raise ScopeFileError(f"не удалось создать {p.resolve()}: {e.strerror or e}") from None
+    return p
+
 
 def _parse_authorized(value: object, path: Path) -> bool:
     """Только настоящий JSON-boolean. Строка "false" не должна стать True через bool()."""
@@ -72,11 +245,7 @@ class Scope:
     @classmethod
     def load(cls, path: str | Path) -> Scope:
         p = Path(path)
-        data = json.loads(p.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError(
-                f"scope-файл {p}: ожидается JSON-объект {{...}}, получено {type(data).__name__}"
-            )
+        data = _read_scope_json(p)
         return cls(
             program=data.get("program", ""),
             authorized=_parse_authorized(data.get("authorized", False), p),
