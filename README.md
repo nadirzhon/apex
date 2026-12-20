@@ -16,7 +16,7 @@ Security automation becomes dangerous when scope and authorization are treated a
 
 - explicit scope definition
 - fail-closed target validation
-- authorization confirmation before active testing
+- a clear legal-use disclaimer before active testing
 - per-host rate limiting
 - reproducible findings and evidence
 - Markdown/HTML reporting
@@ -83,9 +83,9 @@ pip install apex-bounty
 pip install "apex-bounty[mcp]"
 ```
 
-Scope files are validated strictly: `authorized` must be a JSON boolean,
-rate limits must be finite positive numbers, and scope lists must contain only
-non-empty strings. Invalid configuration stops before a scan starts.
+The CLI does not ask for an `authorized` field or a separate confirmation flag.
+It shows a legal-use disclaimer; keep only permitted targets in `in_scope` and
+list exclusions in `out_of_scope`.
 
 This installs the `apex` and `apex-auto` commands. The core has **zero dependencies**
 (pure stdlib); `[mcp]` and `[browser]` extras are optional.
@@ -106,8 +106,7 @@ Create an explicit scope:
 ```json
 {
   "program": "Example Corp",
-  "authorized": true,
-  "rate_limit_rps": 2,
+    "rate_limit_rps": 2,
   "in_scope": ["*.example.com", "api.example.com"],
   "out_of_scope": ["staging.example.com"]
 }
