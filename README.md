@@ -109,6 +109,11 @@ Create an explicit scope:
 }
 ```
 
+Field types are checked strictly when the file is loaded: `authorized` must be a JSON boolean
+(`true`/`false`, no quotes — `"false"` is an error, not a permission), and `in_scope` /
+`out_of_scope` must be arrays of strings (a bare string is rejected instead of being split into
+characters). A malformed file stops the run with a message naming the field and the value found.
+
 Run a baseline workflow:
 
 ```bash

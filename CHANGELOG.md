@@ -4,6 +4,21 @@ All notable changes to APEX are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- **Scope file: `"authorized": "false"` no longer grants authorization.** The field was
+  read with `bool(...)`, so any non-empty string (including `"false"`) became `True` and
+  `assert_ready` passed. Only a JSON boolean is accepted now; strings, numbers, `null`,
+  arrays and objects raise `ValueError` naming the value received and the expected
+  `true`/`false`. A missing field still defaults to `false`.
+- **Scope file: `in_scope` / `out_of_scope` given as a string no longer silently loses
+  domains.** A string was iterated character by character (`"blog.a.example"` became
+  `['b', 'l', 'o', ...]`), so the excluded host stayed in scope. Both fields must now be
+  JSON arrays of strings; anything else raises `ValueError` naming the field and the
+  value found. A non-object top-level JSON value is rejected the same way.
+- Correctly typed scope files parse exactly as before.
+
 ## [1.3.0] — 2026-11-12
 
 ### Added
