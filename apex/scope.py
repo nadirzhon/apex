@@ -75,14 +75,12 @@ class Scope:
         )
 
     # ── проверка конфигурации ──────────────────────────────────────────────
-    def assert_ready(self, authorized_flag: bool | None = None) -> None:
-        """Проверяет, что задан хотя бы один разрешённый scope-паттерн.
-
-        authorized_flag сохраняется для совместимости с API старых модулей.
-        Право тестирования разъясняется пользователю в CLI и документации.
-        """
+    def assert_ready(self, authorized_flag: bool = True) -> None:
+        """Проверяет scope и поддерживает подтверждение для прямых API-вызовов."""
         if not self.in_scope:
             raise PermissionError("добавь хотя бы одну цель в in_scope")
+        if not authorized_flag:
+            raise PermissionError("запуск отменён: оператор не подтвердил разрешение на тестирование")
 
     # ── принадлежность цели ──────────────────────────────────────────────
     @staticmethod
