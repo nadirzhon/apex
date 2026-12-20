@@ -1,9 +1,10 @@
 """APEX CLI — оркестратор авторизованного bug bounty.
 
 Пример:
-  apex scope --scope program.json
-  apex run   --scope program.json --i-am-authorized
-  apex report --scope program.json
+  apex init program.json                      # шаблон scope-файла, без сети
+  apex --scope program.json scope
+  apex --scope program.json --i-am-authorized run
+  apex --scope program.json report
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from . import giants as giants_mod
 from .http import SafeHTTP
 from .modules import arsenal, kali, llm, mobile, recon, secrets, web, webprobe, webvuln
 from .report import write as write_report
-from .scope import Scope
+from .scope import Scope, write_template
 from .store import Store
 
 BANNER = (
@@ -44,6 +45,24 @@ def _print_findings(new):
 def cmd_scope(args):
     scope = Scope.load(args.scope)
     print(scope.summary())
+
+
+def cmd_init(args):
+    """Создать шаблон scope-файла локально. Ничего не отправляет в сеть."""
+    target = args.path or args.scope
+    created = write_template(target)
+    print(f"[init] создан шаблон scope-файла: {created.resolve()}")
+    print("Что отредактировать (данные берутся со страницы программы bug bounty):")
+    print('  1. "in_scope"     — домены из раздела In Scope (HackerOne: вкладка Scope;')
+    print("                      Bugcrowd: Scope/Targets). Плейсхолдеры *.target.example замените.")
+    print('  2. "out_of_scope" — всё из раздела Out of Scope той же страницы.')
+    print('  3. "program", "platform", "researcher" — название программы, платформа, ваш ник.')
+    print('  4. "rate_limit_rps", "rules" — лимит запросов и ограничения из Policy программы.')
+    print('  5. "authorized": true — ТОЛЬКО когда вам действительно разрешено тестировать')
+    print("     эту программу. До этого APEX не отправит ни одного запроса.")
+    print("Ключи _comment* можно удалить. Проверить результат (без сети):")
+    print(f"  apex --scope {target} scope")
+    print("Активные модули дополнительно требуют флага --i-am-authorized при запуске.")
 
 
 def cmd_recon(args):
@@ -392,6 +411,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="явное подтверждение права на тестирование этой программы")
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    ini = sub.add_parser("init", help="создать шаблон scope-файла с пояснениями (без сети)")
+    ini.add_argument("path", nargs="?", default=None,
+                     help="куда записать шаблон (по умолчанию значение --scope, т.е. ./program.json)")
+    ini.set_defaults(fn=cmd_init)
     sub.add_parser("scope", help="показать загруженный scope").set_defaults(fn=cmd_scope)
     sub.add_parser("recon", help="разведка in-scope хостов").set_defaults(fn=cmd_recon)
     w = sub.add_parser("web", help="неразрушающие веб-проверки")
