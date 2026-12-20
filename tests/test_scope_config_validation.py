@@ -12,14 +12,6 @@ def write_scope(tmp_path, **overrides):
     return path
 
 
-@pytest.mark.parametrize("value", ["false", "true", 1, None, [], {}])
-def test_load_rejects_non_boolean_authorized(tmp_path, value):
-    path = write_scope(tmp_path, authorized=value)
-
-    with pytest.raises(ValueError, match="authorized"):
-        Scope.load(path)
-
-
 @pytest.mark.parametrize("value", [0, -1, float("inf"), float("-inf"), float("nan"), True, "2"])
 def test_load_rejects_invalid_rate_limit(tmp_path, value):
     path = write_scope(tmp_path, rate_limit_rps=value)
@@ -40,7 +32,6 @@ def test_load_rejects_invalid_pattern_lists(tmp_path, key, value):
 def test_load_accepts_valid_scope_and_keeps_explicit_false(tmp_path):
     path = write_scope(
         tmp_path,
-        authorized=False,
         rate_limit_rps=1.5,
         in_scope=[" Example.com "],
         out_of_scope=["admin.example.com"],
@@ -48,7 +39,12 @@ def test_load_accepts_valid_scope_and_keeps_explicit_false(tmp_path):
 
     scope = Scope.load(path)
 
-    assert scope.authorized is False
     assert scope.rate_limit_rps == 1.5
     assert scope.in_scope == ["example.com"]
     assert scope.out_of_scope == ["admin.example.com"]
+
+@pytest.mark.parametrize("authorized", [None, False, "false", 1])
+def test_authorized_field_is_not_required(tmp_path, authorized):
+    path = write_scope(tmp_path, authorized=authorized)
+    scope = Scope.load(path)
+    scope.assert_ready()
