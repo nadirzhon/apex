@@ -25,6 +25,37 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 
+def _parse_authorized(value: object, path: Path) -> bool:
+    """Только настоящий JSON-boolean. Строка "false" не должна стать True через bool()."""
+    if isinstance(value, bool):
+        return value
+    raise ValueError(
+        f'scope-файл {path}: поле "authorized" должно быть true или false (JSON-boolean, '
+        f"без кавычек), получено {type(value).__name__}: {json.dumps(value, ensure_ascii=False)}"
+    )
+
+
+def _parse_patterns(data: dict, key: str, path: Path) -> list[str]:
+    """in_scope/out_of_scope — строго список строк.
+
+    Строка вместо списка иначе итерируется посимвольно: "blog.a.example" превращается
+    в паттерны 'b', 'l', ... и реальный домен молча выпадает из исключений.
+    """
+    value = data.get(key, [])
+    if not isinstance(value, list):
+        raise ValueError(
+            f'scope-файл {path}: поле "{key}" должно быть списком строк (JSON array), например '
+            f'["example.com"], получено {type(value).__name__}: {json.dumps(value, ensure_ascii=False)}'
+        )
+    bad = [item for item in value if not isinstance(item, str)]
+    if bad:
+        raise ValueError(
+            f'scope-файл {path}: поле "{key}" должно содержать только строки, '
+            f"найдено {type(bad[0]).__name__}: {json.dumps(bad[0], ensure_ascii=False)}"
+        )
+    return [s.strip().lower() for s in value]
+
+
 @dataclass
 class Scope:
     program: str
@@ -42,14 +73,18 @@ class Scope:
     def load(cls, path: str | Path) -> Scope:
         p = Path(path)
         data = json.loads(p.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError(
+                f"scope-файл {p}: ожидается JSON-объект {{...}}, получено {type(data).__name__}"
+            )
         return cls(
             program=data.get("program", ""),
-            authorized=bool(data.get("authorized", False)),
+            authorized=_parse_authorized(data.get("authorized", False), p),
             researcher=data.get("researcher", ""),
             platform=data.get("platform", ""),
             rate_limit_rps=float(data.get("rate_limit_rps", 2.0)),
-            in_scope=[s.strip().lower() for s in data.get("in_scope", [])],
-            out_of_scope=[s.strip().lower() for s in data.get("out_of_scope", [])],
+            in_scope=_parse_patterns(data, "in_scope", p),
+            out_of_scope=_parse_patterns(data, "out_of_scope", p),
             rules=data.get("rules", ""),
             _path=str(p),
         )
