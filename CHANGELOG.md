@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Security
+- Reject malformed authorization, rate-limit and scope-list values when loading a scope file.
+
+### Tests
+- Add regression coverage for invalid scope configuration types and values.
+
+
 All notable changes to APEX are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
