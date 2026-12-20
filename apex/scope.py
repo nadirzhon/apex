@@ -26,6 +26,7 @@ from urllib.parse import urlparse
 @dataclass
 class Scope:
     program: str
+    authorized: bool = True  # legacy compatibility; no longer gates execution
     researcher: str = ""
     platform: str = ""
     rate_limit_rps: float = 2.0
