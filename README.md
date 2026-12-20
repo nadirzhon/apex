@@ -136,6 +136,69 @@ apex --scope program.json report
 
 Without authorization or when a target is outside scope, active execution fails closed.
 
+Profiles (`apex orchestrate --list-profiles`):
+
+| Profile | Agents | Notes |
+|---|---|---|
+| `baseline` (default) | web → secrets → quality | passive checks |
+| `passive` | recon → secrets → quality | passive checks |
+| `fast-baseline` | go-recon → web → secrets → quality | needs the Go core |
+| `offline-review` | quality | no network |
+| `deep` | recon → web → webvuln → nuclei → quality | **active**: needs `--allow-active` and explicit `--target` |
+
+`deep` sends test payloads, so on top of `--i-am-authorized` it requires `--allow-active` and
+explicit `--target` URLs (all checked against scope before the first request). Use it only when
+the program rules allow active testing:
+
+```bash
+apex --scope program.json --i-am-authorized orchestrate --profile deep --allow-active \
+     --target https://app.example.com/
+```
+
+- **webvuln** — SQLi/XSS probes via the companion [web-vuln-scanner](https://github.com/nadirzhon/web-vuln-scanner);
+  every request it makes (including redirect hops) goes through the APEX scope gate and rate limit.
+- **nuclei** — conservative defaults: tags `dos, fuzz, intrusive, bruteforce, default-login` excluded,
+  interactsh/OAST off (`-ni`), `-c 5 -bs 1`, rate never above the scope's `rate_limit_rps`;
+  `-dast`, `-code`, `-headless` are not enabled.
+  In `deep` it adds `-as` (templates chosen by detected technology) with a 1800 s ceiling per target;
+  on timeout the findings collected so far are kept and the step is marked failed. The full template
+  set is available manually via `apex arsenal --tool nuclei`.
+- A missing tool (nuclei or web-vuln-scanner not installed) is reported as `unavailable`; the rest of
+  the profile still runs.
+- **sqlmap is not part of any profile.** It runs only by hand via `apex arsenal --tool sqlmap`
+  with non-destructive flags (`--batch --level 1 --risk 1`, no `--dump`/`--os-shell`/`--tamper`).
+
+### Свои проекты: apex quickscan
+
+For **your own** infrastructure only — a local dev server, your VPS, your site. One command builds a
+single-host scope, runs the `deep` profile and writes the report:
+
+```bash
+apex quickscan http://localhost:8000          # asks you to type the host name to confirm
+apex quickscan my-site.example --yes-i-own-this
+apex quickscan https://my-site.example/app --yes-i-own-this --rps 2 --force
+```
+
+What it does:
+
+1. Prints a warning and requires confirmation: type the host name interactively, or pass
+   `--yes-i-own-this`. Without it (including non-interactive stdin) nothing is written and no request
+   is sent (exit code 3). **APEX does not verify ownership — by confirming you state the host is
+   yours, and the responsibility is yours. Never use it for third-party targets.**
+2. Writes `./quickscan-<host>.json` (or `--scope-file`): `in_scope: [<host>]` (exactly this host,
+   no `*.` wildcard — shared hosting/CDN neighbours stay out), `authorized: true`, `platform: "self"`,
+   `rate_limit_rps: 3` (`--rps`, max 20), `researcher` = OS user, and non-destructive `rules`.
+   An existing file is not overwritten without `--force` (symlinks are never written through).
+3. Runs `orchestrate --profile deep --allow-active --continue-on-error --target <url>`, then `report`,
+   and prints the report path plus a per-severity summary. State and report go to
+   `.apex/quickscan-<host>/` so they don't mix with bug bounty programs.
+
+Without a scheme, `localhost` / loopback addresses default to `http://`, anything else to `https://`.
+URLs with `user:pass@`, wildcards, IPv6 literals and non-http(s) schemes are rejected.
+
+**Bug bounty and third-party targets:** keep using a hand-written scope (`apex init` →
+`apex --scope program.json ...`) built from the program's rules. `quickscan` does not change that path.
+
 > New here? Follow the reproducible, offline [demo walkthrough](docs/DEMO.md) — it
 > needs no network access or credentials.
 
