@@ -83,6 +83,10 @@ pip install apex-bounty
 pip install "apex-bounty[mcp]"
 ```
 
+Scope files are validated strictly: `authorized` must be a JSON boolean,
+rate limits must be finite positive numbers, and scope lists must contain only
+non-empty strings. Invalid configuration stops before a scan starts.
+
 This installs the `apex` and `apex-auto` commands. The core has **zero dependencies**
 (pure stdlib); `[mcp]` and `[browser]` extras are optional.
 
