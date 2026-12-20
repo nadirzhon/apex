@@ -6,7 +6,7 @@
 - Remove the `authorized` JSON field and the `--i-am-authorized` CLI prompt; show a legal-use disclaimer and keep scope matching.
 
 ### Tests
-- Keep regression coverage for rate limits and scope-list input validation.
+- Add regression coverage for scope files without an authorization field.
 
 
 All notable changes to APEX are documented here.
