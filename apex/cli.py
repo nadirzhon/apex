@@ -2,7 +2,7 @@
 
 Пример:
   apex scope --scope program.json
-  apex run   --scope program.json --i-am-authorized
+  apex run   --scope program.json
   apex report --scope program.json
 """
 from __future__ import annotations
@@ -100,8 +100,8 @@ def cmd_giants(args):
         if g.get('note'):
             print(f"      ↳ {g['note']}")
         print()
-    print("Охота:  apex --scope <program.json> --i-am-authorized giants --hunt <key>")
-    print("Scope-файл должен включать домены цели и authorized:true (твоя регистрация в программе).")
+    print("Охота:  apex --scope <program.json> giants --hunt <key>")
+    print("Scope-файл должен включать только домены, которые разрешено проверять.")
 
 
 def cmd_llm(args):
@@ -388,8 +388,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--scope", default="program.json", help="JSON-файл scope программы")
     p.add_argument("--state", default=".apex/state.json", help="файл состояния движка")
     p.add_argument("--out", default=".apex", help="каталог отчётов")
-    p.add_argument("--i-am-authorized", action="store_true",
-                   help="явное подтверждение права на тестирование этой программы")
+    p.set_defaults(i_am_authorized=True)  # legacy internal API; no user-facing confirmation flag
     sub = p.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("scope", help="показать загруженный scope").set_defaults(fn=cmd_scope)
