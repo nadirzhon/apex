@@ -4,6 +4,39 @@ All notable changes to APEX are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **`apex init [path]`** — writes a commented scope-file template (default: the
+  `--scope` value, i.e. `./program.json`) and prints what to fill in and where to find
+  it on the program's HackerOne/Bugcrowd Scope page. Purely local, no network. The
+  template is safe by default: `"authorized": false` and placeholder hosts on the
+  reserved `.example` TLD; `_comment*` keys explain each field and are ignored by the
+  engine. An existing file is never overwritten (exclusive create, dangling symlinks
+  are not followed) — the command exits with code 2 and asks for another path.
+
+### Changed
+- **Human-readable scope-file errors** (`Scope.load`, so CLI, autopilot and MCP alike):
+  - missing file → absolute path searched, current directory, `pwd` hint and the
+    `apex init` command instead of a bare `[Errno 2]`;
+  - invalid JSON → line and column from `JSONDecodeError`, the offending line with a
+    caret and common causes (trailing comma, single quotes, comments); empty file and
+    non-object top level get their own messages;
+  - required fields `"authorized"` and `"in_scope"` missing (or `null`) → the field is
+    named explicitly with a hint. Previously a file without these keys loaded silently
+    with defaults; it is now rejected at load time (stricter, never looser).
+  - unreadable / non-UTF-8 file or a directory path → a clear message; an OS
+    permission error is no longer printed as `[ОТКАЗ ГЕЙТА]`.
+  New exceptions `ScopeFileError(ValueError)` and
+  `ScopeFileNotFoundError(ScopeFileError, FileNotFoundError)` keep existing
+  `except ValueError` / `except FileNotFoundError` handlers working.
+- CLI module docstring examples now put `--scope` before the subcommand (the old
+  `apex run --scope …` form was rejected by argparse).
+
+The authorization gate (`assert_ready`, `--i-am-authorized`, `"authorized": true`) and
+target scope matching are unchanged; values in a valid scope file are parsed exactly
+as before.
+
 ## [1.3.0] — 2026-11-12
 
 ### Added
