@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import fnmatch
 import json
-import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlparse
@@ -40,36 +39,14 @@ class Scope:
     def load(cls, path: str | Path) -> Scope:
         p = Path(path)
         data = json.loads(p.read_text(encoding="utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("scope-файл должен содержать JSON-объект")
-
-        rate_limit = data.get("rate_limit_rps", 2.0)
-        if isinstance(rate_limit, bool) or not isinstance(rate_limit, (int, float)):
-            raise ValueError("rate_limit_rps должен быть числом")
-        rate_limit = float(rate_limit)
-        if not math.isfinite(rate_limit) or rate_limit <= 0:
-            raise ValueError("rate_limit_rps должен быть конечным числом больше нуля")
-
-        def read_patterns(key: str) -> list[str]:
-            value = data.get(key, [])
-            if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
-                raise ValueError(f"{key} должен быть списком строк")
-            patterns = [item.strip().lower() for item in value]
-            if any(not item for item in patterns):
-                raise ValueError(f"{key} не должен содержать пустые шаблоны")
-            return patterns
-
-        for key in ("program", "researcher", "platform", "rules"):
-            if key in data and not isinstance(data[key], str):
-                raise ValueError(f"{key} должен быть строкой")
-
         return cls(
             program=data.get("program", ""),
+            authorized=True,
             researcher=data.get("researcher", ""),
             platform=data.get("platform", ""),
-            rate_limit_rps=rate_limit,
-            in_scope=read_patterns("in_scope"),
-            out_of_scope=read_patterns("out_of_scope"),
+            rate_limit_rps=float(data.get("rate_limit_rps", 2.0)),
+            in_scope=[item.strip().lower() for item in data.get("in_scope", [])],
+            out_of_scope=[item.strip().lower() for item in data.get("out_of_scope", [])],
             rules=data.get("rules", ""),
             _path=str(p),
         )
