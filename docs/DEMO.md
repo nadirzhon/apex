@@ -4,15 +4,15 @@ A reproducible, **offline** walkthrough using the bundled example scope in
 [`examples/`](../examples/). No network access and no credentials are required —
 every command below runs against the shipped `program.example.json`.
 
-> APEX is for **authorized** testing only. The example program is fictional
-> (`*.example.com`) and exists purely to demonstrate the workflow.
+> APEX is intended for systems you own or have permission to test. The example
+> program is fictional (`*.example.com`) and exists only to demonstrate the workflow.
 
 ## 1. Inspect the scope (fail-closed policy object)
 
 ```console
 $ python3 -m apex.cli --scope examples/program.example.json scope
 программа: Example Corp — Public Bug Bounty (hackerone)
-authorized: True  researcher: nadirzhon
+researcher: nadirzhon
 in_scope: *.example.com, api.example.com, com.example.mobile
 out_of_scope: blog.example.com, *.staging.example.com, status.example.com
 rate_limit: 2.0 rps
@@ -28,7 +28,7 @@ passive          recon → secrets → quality
 fast-baseline    go-recon → web → secrets → quality
 offline-review   quality
 
-$ python3 -m apex.cli --scope examples/program.example.json --i-am-authorized \
+$ python3 -m apex.cli --scope examples/program.example.json \
       orchestrate --profile baseline --dry-run
 [orchestrator] план: web → secrets → quality
     planned  web
@@ -37,7 +37,7 @@ $ python3 -m apex.cli --scope examples/program.example.json --i-am-authorized \
 ```
 
 `--dry-run` shows the plan without touching the network — useful for reviewing
-exactly what would run before authorizing active work.
+exactly what would run before running active checks.
 
 ## 3. Generate a report (offline-review profile)
 
@@ -67,19 +67,17 @@ _Находок нет._
 > Отчёт сгенерирован APEX в рамках авторизованного тестирования ...
 ```
 
-## 4. The authorization gate
+## 4. Scope and responsible use
 
-Active and network-touching modules call `scope.assert_ready(authorized)` before
-doing any work. Running them without `--i-am-authorized`, or against a target
-that is out of scope, **fails closed** — the request never leaves the machine.
-Offline review (no network, no active checks) is allowed without the flag, which
-is why step 3 works without `--i-am-authorized`.
+The CLI prints a legal-use disclaimer. It does not ask for an authorization
+field or a confirmation flag. Add only permitted targets to `in_scope`; targets
+listed in `out_of_scope` are rejected before requests are sent.
 
 ## Next steps
 
 - Point `--scope` at your own program file (see
   [`examples/program.example.json`](../examples/program.example.json)).
 - For a full authorized run against in-scope targets:
-  `apex --scope program.json --i-am-authorized orchestrate --profile baseline --json`
+  `apex --scope program.json orchestrate --profile baseline --json`
 - Drive the same policy boundary from an AI assistant via the MCP server
   (`python -m apex.mcp_server`) — see the README.
